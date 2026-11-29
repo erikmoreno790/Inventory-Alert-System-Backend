@@ -57,7 +57,7 @@ const deleteUser = async (id) => {
 
 const getNotificationUsers = async () => {
     const res = await pool.query(
-        `SELECT id_usuario, email FROM usuarios WHERE rol IN ('admin', 'inventario', 'compras')`
+        `SELECT id_usuario, email FROM usuarios WHERE rol IN ('admin', 'user')`
     );
     return res.rows;
 };
