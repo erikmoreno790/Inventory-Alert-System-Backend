@@ -4,19 +4,10 @@ const cotizacionController = require('../controllers/cotizacionController');
 const cotizacionInventarioController = require('../controllers/cotizacionInventarioController');
 const { authenticate, authorize } = require('../middleware/authMiddleware');
 const multer = require("multer");
-const path = require("path");
 
-// Configuración de multer con límites de seguridad
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(__dirname, "../public/uploads"));
-  },
-  filename: (req, file, cb) => {
-    // Sanitizar nombre de archivo
-    const safeFilename = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
-    cb(null, Date.now() + "-" + safeFilename);
-  },
-});
+// Las imágenes se mantienen en memoria y el controlador las sube a Cloudinary
+// (el disco de Render es efímero, no se guarda nada localmente).
+const storage = multer.memoryStorage();
 
 // Filtro para validar tipos de archivo
 const fileFilter = (req, file, cb) => {

@@ -17,6 +17,10 @@ if (missingEnvVars.length > 0) {
     process.exit(1);
 }
 
+if (!process.env.CLOUDINARY_URL) {
+    logger.logWarn('CLOUDINARY_URL no definida: la subida de imágenes de cotizaciones responderá 503');
+}
+
 const PORT = process.env.PORT || 3000;
 const DATABASE_URL = process.env.DATABASE_URL;
 
