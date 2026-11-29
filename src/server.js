@@ -17,6 +17,10 @@ if (missingEnvVars.length > 0) {
     process.exit(1);
 }
 
+if (!process.env.CLOUDINARY_URL) {
+    logger.logWarn('CLOUDINARY_URL no definida: la subida de imágenes de cotizaciones responderá 503');
+}
+
 const PORT = process.env.PORT || 3000;
 const DATABASE_URL = process.env.DATABASE_URL;
 
@@ -31,6 +35,7 @@ const vehiculoRoutes = require('./routes/vehiculoRoutes');
 const recordatorioRoutes = require('./routes/recordatorioRoutes');
 const reporteRoutes = require('./routes/reporteRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
+const configuracionRoutes = require('./routes/configuracionRoutes');
 
 const app = express();
 
@@ -171,6 +176,7 @@ app.use('/api/vehiculos', vehiculoRoutes);
 app.use('/api/recordatorios', recordatorioRoutes);
 app.use('/api/reportes', reporteRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/configuracion', configuracionRoutes);
 
 // Ruta de prueba
 app.get('/', (req, res) => {

@@ -66,7 +66,12 @@ const changeUserCredentials = async (req, res) => {
 }
 
 // Asignar rol
+const ROLES_VALIDOS = ['admin', 'user'];
+
 const assignRole = async (req, res) => {
+    if (!ROLES_VALIDOS.includes(req.body.role)) {
+        return res.status(400).json({ message: `Rol inválido. Valores permitidos: ${ROLES_VALIDOS.join(', ')}` });
+    }
     try {
         const updated = await userModel.asigneRoleToUser(req.params.id, req.body.role);
         res.json(updated);

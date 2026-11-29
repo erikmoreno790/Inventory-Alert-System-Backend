@@ -4,9 +4,23 @@ const CotizacionItem = require('../models/cotizacionItemModel');
 const CotizacionImagenModel = require('../models/cotizacionImagenModel');
 const CotizacionInventarioService = require('../services/cotizacionInventarioService');
 const logger = require('../config/logger');
+const ImageStorage = require('../services/imageStorageService');
 const fs = require('fs');
 const path = require('path');
-const { generateQuotationPDF } = require('./pdfGenerator');
+const { generateQuotationPDF, PLANTILLAS_PDF } = require('./pdfGenerator');
+const { obtenerImagenesParaPdf } = require('./pdfComun');
+const { obtenerPlantillaPdf } = require('./configuracionController');
+
+// Borra un archivo local antiguo (imágenes guardadas antes de usar Cloudinary)
+const borrarArchivoLocal = (imagenUrl) => {
+    if (!imagenUrl || /^https?:\/\//i.test(imagenUrl)) return;
+    const filePath = path.join(__dirname, '..', 'public', imagenUrl);
+    fs.unlink(filePath, (err) => {
+        if (err && err.code !== 'ENOENT') {
+            logger.logWarn('No se pudo borrar imagen local', { filePath, error: err.message });
+        }
+    });
+};
 
 const cotizacionController = {
     /**
@@ -52,10 +66,10 @@ const cotizacionController = {
                 return res.status(404).json({ error: 'Cotización no encontrada' });
             }
 
-            // Convertir URLs relativas en absolutas para el frontend
+            // URLs públicas para el frontend (Cloudinary tal cual; rutas antiguas vía este servidor)
             if (cotizacion.imagenes && cotizacion.imagenes.length > 0) {
                 cotizacion.imagenes = cotizacion.imagenes.map(url => ({
-                    url: `${req.protocol}://${req.get("host")}/${url}`
+                    url: ImageStorage.toPublicUrl(url, req)
                 }));
             }
 
@@ -67,14 +81,36 @@ const cotizacionController = {
     },
 
     /**
+     * Sugerir datos del formulario a partir de la placa
+     * GET /api/cotizaciones/sugerencia/:placa
+     * Responde 200 con { encontrado: false } si no hay datos (no es un error).
+     */
+    async getSugerenciaPorPlaca(req, res) {
+        try {
+            const placa = String(req.params.placa || '').replace(/\s+/g, '').toUpperCase();
+            if (!/^[A-Z0-9]{5,7}$/.test(placa)) {
+                return res.status(400).json({ error: 'Placa inválida' });
+            }
+
+            const sugerencia = await CotizacionModel.findSugerenciaPorPlaca(placa);
+            if (!sugerencia) {
+                return res.json({ encontrado: false, placa });
+            }
+            res.json({ encontrado: true, ...sugerencia });
+        } catch (err) {
+            logger.logError('Error obteniendo sugerencia por placa', err);
+            res.status(500).json({ error: 'Error al buscar datos de la placa', details: err.message });
+        }
+    },
+
+    /**
      * Crear nueva cotización con items e imágenes
      */
     async create(req, res) {
-        const client = await pool.connect();
+        let urlsSubidas = [];
+        let client;
 
         try {
-            await client.query('BEGIN');
-
             const {
                 fecha,
                 nombre_cliente,
@@ -116,12 +152,18 @@ const cotizacionController = {
             // 🔹 Validar disponibilidad de stock antes de guardar
             const validacion = await CotizacionInventarioService.validarDisponibilidad(parsedItems);
             if (!validacion.valid) {
-                await client.query('ROLLBACK');
                 return res.status(400).json({
                     error: 'Stock insuficiente',
                     detalles: validacion.errors
                 });
             }
+
+            // 🔹 Subir imágenes a Cloudinary antes de abrir la transacción
+            //    (no retener una conexión del pool durante la subida)
+            urlsSubidas = await ImageStorage.uploadImages(imagenes);
+
+            client = await pool.connect();
+            await client.query('BEGIN');
 
             // 🔹 Vincular items con repuestos del inventario
             const itemsVinculados = await CotizacionInventarioService.vincularRepuestos(parsedItems);
@@ -166,8 +208,7 @@ const cotizacionController = {
             }
 
             // 3️⃣ Insertar imágenes (usando client para estar dentro de la transacción)
-            for (const img of imagenes) {
-                const imageUrl = `uploads/${img.filename}`;
+            for (const imageUrl of urlsSubidas) {
                 await CotizacionImagenModel.create({
                     id_cotizacion: idCotizacion,
                     imagen_url: imageUrl
@@ -182,14 +223,16 @@ const cotizacionController = {
             });
 
         } catch (error) {
-            await client.query('ROLLBACK');
+            if (client) await client.query('ROLLBACK');
+            // La cotización no se guardó: no dejar imágenes huérfanas en Cloudinary
+            await ImageStorage.deleteImages(urlsSubidas);
             logger.logError('Error creando cotización', error);
-            res.status(500).json({
+            res.status(error.status || 500).json({
                 error: 'Error al crear cotización',
                 details: error.message
             });
         } finally {
-            client.release();
+            if (client) client.release();
         }
     },
 
@@ -411,41 +454,30 @@ const cotizacionController = {
                 return res.status(404).json({ error: 'Cotización no encontrada' });
             }
 
-            // 2️⃣ Eliminar físicamente las imágenes (async sin bloquear)
-            if (imagenes.length > 0) {
-                for (const img of imagenes) {
-                    const filePath = path.join(__dirname, '..', 'public', img.imagen_url);
-
-                    // Usar unlink asíncrono sin esperar
-                    fs.unlink(filePath, (err) => {
-                        if (err) {
-                            logger.logWarn('No se pudo borrar imagen física', { filePath, error: err.message });
-                        } else {
-                            logger.logInfo('Imagen eliminada', { filePath });
-                        }
-                    });
-                }
-            }
-
-            // 3️⃣ Eliminar registros de imágenes
+            // 2️⃣ Eliminar registros de imágenes (los archivos se borran tras el COMMIT)
             await client.query(
                 'DELETE FROM cotizacion_imagenes WHERE id_cotizacion = $1',
                 [id]
             );
 
-            // 4️⃣ Eliminar items
+            // 3️⃣ Eliminar items
             await client.query(
                 'DELETE FROM cotizacion_items WHERE id_cotizacion = $1',
                 [id]
             );
 
-            // 5️⃣ Eliminar la cotización
+            // 4️⃣ Eliminar la cotización
             await client.query(
                 'DELETE FROM cotizaciones WHERE id_cotizacion = $1',
                 [id]
             );
 
             await client.query('COMMIT');
+
+            // 5️⃣ Borrar los archivos solo si la eliminación en BD se confirmó
+            const urls = imagenes.map(img => img.imagen_url);
+            await ImageStorage.deleteImages(urls);
+            urls.forEach(borrarArchivoLocal);
 
             logger.logInfo('Cotización eliminada exitosamente', { id });
             res.json({ message: 'Cotización eliminada correctamente' });
@@ -523,36 +555,37 @@ const cotizacionController = {
                 return res.status(404).json({ error: 'Cotización no encontrada' });
             }
 
-            // Verificar límite de 5 imágenes totales
+            // Verificar límite de 5 imágenes totales (antes de subir nada a Cloudinary)
             const existingCount = await CotizacionImagenModel.countByCotizacionId(id);
             if (existingCount + imagenes.length > 5) {
-                // Eliminar archivos subidos que exceden el límite
-                for (const img of imagenes) {
-                    fs.unlink(img.path, () => {});
-                }
                 return res.status(400).json({
                     error: `Solo se permiten 5 imágenes por cotización. Ya tiene ${existingCount}.`
                 });
             }
 
+            const urlsSubidas = await ImageStorage.uploadImages(imagenes, id);
+
             const imagenesCreadas = [];
-            for (const img of imagenes) {
-                const imageUrl = `uploads/${img.filename}`;
-                const imagen = await CotizacionImagenModel.create({
-                    id_cotizacion: id,
-                    imagen_url: imageUrl
-                });
-                imagenesCreadas.push({
-                    ...imagen,
-                    url: `${req.protocol}://${req.get('host')}/${imageUrl}`
-                });
+            try {
+                for (const imageUrl of urlsSubidas) {
+                    const imagen = await CotizacionImagenModel.create({
+                        id_cotizacion: id,
+                        imagen_url: imageUrl
+                    });
+                    imagenesCreadas.push({ ...imagen, url: imageUrl });
+                }
+            } catch (dbError) {
+                // Revertir: quitar de Cloudinary las imágenes que no quedaron registradas
+                const registradas = imagenesCreadas.map(img => img.imagen_url);
+                await ImageStorage.deleteImages(urlsSubidas.filter(url => !registradas.includes(url)));
+                throw dbError;
             }
 
             logger.logInfo('Imágenes subidas a cotización', { id, cantidad: imagenes.length });
             res.status(201).json({ imagenes: imagenesCreadas });
         } catch (error) {
             logger.logError('Error al subir imágenes', error);
-            res.status(500).json({ error: 'Error al subir imágenes', details: error.message });
+            res.status(error.status || 500).json({ error: 'Error al subir imágenes', details: error.message });
         }
     },
 
@@ -574,34 +607,27 @@ const cotizacionController = {
                 return res.status(404).json({ error: 'Cotización no encontrada' });
             }
 
-            // Extraer la ruta relativa de la URL completa
-            let relativePath = imagen_url;
-            if (imagen_url.includes('/uploads/')) {
-                relativePath = 'uploads/' + imagen_url.split('/uploads/').pop();
+            // Valor tal como se guarda en BD: URL de Cloudinary completa,
+            // o ruta relativa "uploads/..." para imágenes antiguas en disco local
+            let storedUrl = imagen_url;
+            if (!ImageStorage.isCloudinaryUrl(imagen_url) && imagen_url.includes('/uploads/')) {
+                storedUrl = 'uploads/' + imagen_url.split('/uploads/').pop();
             }
 
             // Buscar la imagen en la BD
             const imagenes = await CotizacionImagenModel.findByCotizacionId(id);
-            const imagen = imagenes.find(img => img.imagen_url === relativePath);
+            const imagen = imagenes.find(img => img.imagen_url === storedUrl);
 
             if (!imagen) {
                 return res.status(404).json({ error: 'Imagen no encontrada en esta cotización' });
             }
 
-            // Eliminar archivo físico
-            const filePath = path.join(__dirname, '..', 'public', relativePath);
-            fs.unlink(filePath, (err) => {
-                if (err) {
-                    logger.logWarn('No se pudo borrar imagen física', { filePath, error: err.message });
-                } else {
-                    logger.logInfo('Imagen física eliminada', { filePath });
-                }
-            });
-
-            // Eliminar registro de BD
+            // Eliminar registro de BD y luego el archivo
             await CotizacionImagenModel.delete(imagen.id_imagen);
+            await ImageStorage.deleteImages([storedUrl]);
+            borrarArchivoLocal(storedUrl);
 
-            logger.logInfo('Imagen eliminada de cotización', { id, imagen_url: relativePath });
+            logger.logInfo('Imagen eliminada de cotización', { id, imagen_url: storedUrl });
             res.json({ message: 'Imagen eliminada correctamente' });
         } catch (error) {
             logger.logError('Error al eliminar imagen', error);
@@ -620,13 +646,21 @@ const cotizacionController = {
 
                         logger.logInfo(`Generando PDF para cotización ${id}`, { nombre_cliente: cotizacion.nombre_cliente });
 
-                        const pdfBuffer = await generateQuotationPDF(cotizacion);
+                        // ?plantilla=clasica|navidad permite previsualizar sin cambiar la configuración general
+                        const plantilla = PLANTILLAS_PDF.includes(req.query.plantilla)
+                                ? req.query.plantilla
+                                : await obtenerPlantillaPdf();
+                        const { imagenes, omitidas } = await obtenerImagenesParaPdf(cotizacion.imagenes || []);
+
+                        const pdfBuffer = await generateQuotationPDF(cotizacion, { plantilla, imagenes });
 
                         if (!pdfBuffer || pdfBuffer.length === 0) {
                                 throw new Error('El PDF generado está vacío');
                         }
 
-                        logger.logInfo(`PDF generado exitosamente para cotización ${id}`, { size: pdfBuffer.length });
+                        logger.logInfo(`PDF generado exitosamente para cotización ${id}`, {
+                                size: pdfBuffer.length, plantilla, imagenes: imagenes.length, imagenes_omitidas: omitidas,
+                        });
 
                         res.set({
                                 'Content-Type': 'application/pdf',

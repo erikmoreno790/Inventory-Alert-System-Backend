@@ -111,6 +111,59 @@ const CotizacionModel = {
     },
 
     /**
+     * Sugerir datos de cliente y vehículo a partir de la placa.
+     * Fuente principal: la cotización más reciente con esa placa (datos más actuales).
+     * Los campos vacíos se completan con el registro de vehiculos/clientes, si existe.
+     * @param {string} placa - Placa normalizada (mayúsculas, sin espacios)
+     * @returns {Promise<Object|null>} null si no hay información para esa placa
+     */
+    async findSugerenciaPorPlaca(placa) {
+        const [cotizacionRes, registroRes] = await Promise.all([
+            pool.query(
+                `SELECT id_cotizacion, fecha, nombre_cliente, nit_cc, telefono, vehiculo, kilometraje,
+                        COUNT(*) OVER () AS total_cotizaciones
+                 FROM cotizaciones
+                 WHERE UPPER(TRIM(placa)) = $1
+                 ORDER BY fecha DESC, id_cotizacion DESC
+                 LIMIT 1`,
+                [placa]
+            ),
+            pool.query(
+                `SELECT c.nombre, c.documento, c.telefono, v.marca_modelo
+                 FROM vehiculos v
+                 JOIN clientes c ON c.cliente_id = v.cliente_id
+                 WHERE UPPER(TRIM(v.placa)) = $1
+                 LIMIT 1`,
+                [placa]
+            ),
+        ]);
+
+        const ultima = cotizacionRes.rows[0];
+        const registro = registroRes.rows[0];
+        if (!ultima && !registro) return null;
+
+        const elegir = (...valores) => {
+            const v = valores.find(x => x !== null && x !== undefined && String(x).trim() !== '');
+            return v === undefined ? '' : String(v).trim();
+        };
+
+        return {
+            placa,
+            fuente: ultima ? 'cotizacion' : 'registro',
+            datos: {
+                nombre_cliente: elegir(ultima?.nombre_cliente, registro?.nombre),
+                nit_cc: elegir(ultima?.nit_cc, registro?.documento),
+                telefono: elegir(ultima?.telefono, registro?.telefono),
+                vehiculo: elegir(ultima?.vehiculo, registro?.marca_modelo),
+            },
+            ultimo_kilometraje: ultima?.kilometraje ?? null,
+            ultima_fecha: ultima?.fecha ?? null,
+            ultima_cotizacion_id: ultima?.id_cotizacion ?? null,
+            total_cotizaciones: ultima ? Number(ultima.total_cotizaciones) : 0,
+        };
+    },
+
+    /**
      * Crear una nueva cotización
      * @param {object} data - Datos de la cotización
      * @returns {object} - Cotización creada con su ID
