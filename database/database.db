@@ -95,6 +95,10 @@ CREATE TABLE IF NOT EXISTS public.cotizaciones
 COMMENT ON COLUMN public.cotizaciones.estatus
     IS 'Pendiente, Aprobada o Rechazada';
 
+-- Búsqueda de la última cotización por placa (sugerencia en el formulario)
+CREATE INDEX IF NOT EXISTS idx_cotizaciones_placa_fecha
+    ON public.cotizaciones (UPPER(TRIM(placa)), fecha DESC, id_cotizacion DESC);
+
 COMMENT ON COLUMN public.cotizaciones.inventario_procesado
     IS 'Indica si la cotización ya afectó el inventario al ser aprobada';
 
@@ -207,6 +211,9 @@ CREATE TABLE IF NOT EXISTS public.vehiculos
     CONSTRAINT vehiculos_pkey PRIMARY KEY (vehiculo_id),
     CONSTRAINT vehiculos_placa_key UNIQUE (placa)
 );
+
+CREATE INDEX IF NOT EXISTS idx_vehiculos_placa_upper
+    ON public.vehiculos (UPPER(TRIM(placa)));
 
 ALTER TABLE IF EXISTS public.alertas
     ADD CONSTRAINT alertas_repuesto_id_fkey FOREIGN KEY (repuesto_id)

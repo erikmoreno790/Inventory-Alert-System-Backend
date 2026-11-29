@@ -79,6 +79,29 @@ const cotizacionController = {
     },
 
     /**
+     * Sugerir datos del formulario a partir de la placa
+     * GET /api/cotizaciones/sugerencia/:placa
+     * Responde 200 con { encontrado: false } si no hay datos (no es un error).
+     */
+    async getSugerenciaPorPlaca(req, res) {
+        try {
+            const placa = String(req.params.placa || '').replace(/\s+/g, '').toUpperCase();
+            if (!/^[A-Z0-9]{5,7}$/.test(placa)) {
+                return res.status(400).json({ error: 'Placa inválida' });
+            }
+
+            const sugerencia = await CotizacionModel.findSugerenciaPorPlaca(placa);
+            if (!sugerencia) {
+                return res.json({ encontrado: false, placa });
+            }
+            res.json({ encontrado: true, ...sugerencia });
+        } catch (err) {
+            logger.logError('Error obteniendo sugerencia por placa', err);
+            res.status(500).json({ error: 'Error al buscar datos de la placa', details: err.message });
+        }
+    },
+
+    /**
      * Crear nueva cotización con items e imágenes
      */
     async create(req, res) {

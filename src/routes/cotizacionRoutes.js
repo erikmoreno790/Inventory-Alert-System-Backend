@@ -33,6 +33,7 @@ router.use(authenticate);
 
 // 🔹 Rutas específicas PRIMERO (antes de /:id para evitar conflictos)
 router.get('/approved/count', authorize("admin", "user"), cotizacionController.countApproved);
+router.get('/sugerencia/:placa', authorize("admin", "user"), cotizacionController.getSugerenciaPorPlaca);
 router.post('/validar-stock', authorize("admin", "user"), cotizacionInventarioController.validarStock);
 
 // 🔹 Rutas de inventario con ID
