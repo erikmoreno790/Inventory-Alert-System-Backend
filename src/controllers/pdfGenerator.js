@@ -13,20 +13,10 @@ try {
     // Logo no disponible, se omitirá
 }
 
-const formatCurrency = (value) => {
-    value = Number(value) || 0;
-    return `$ ${value.toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-};
+const { formatCurrency, formatDate, dibujarCuadriculaImagenes } = require('./pdfComun');
+const { generateQuotationPDFNavidad } = require('./pdfNavidad');
 
-const formatDate = (dateStr) => {
-    if (!dateStr) return '';
-    try {
-        const date = new Date(dateStr);
-        return date.toLocaleDateString('es-CO', { year: 'numeric', month: 'long', day: 'numeric' });
-    } catch (e) {
-        return String(dateStr);
-    }
-};
+const PLANTILLAS_PDF = ['clasica', 'navidad'];
 
 // Colores del tema
 const COLORS = {
@@ -44,7 +34,22 @@ const COLORS = {
     blueBorder: '#BFDBFE',
 };
 
-const generateQuotationPDF = async (cotizacion) => {
+/**
+ * Genera el PDF de una cotización.
+ * @param {Object} cotizacion - Cotización con items
+ * @param {Object} [opciones]
+ * @param {'clasica'|'navidad'} [opciones.plantilla='clasica']
+ * @param {Buffer[]} [opciones.imagenes=[]] - Imágenes JPEG/PNG; se agregan en una hoja aparte
+ */
+const generateQuotationPDF = async (cotizacion, opciones = {}) => {
+    const { plantilla = 'clasica', imagenes = [] } = opciones;
+    if (plantilla === 'navidad') {
+        return generateQuotationPDFNavidad(cotizacion, { imagenes });
+    }
+    return generarClasica(cotizacion, imagenes);
+};
+
+const generarClasica = (cotizacion, imagenes) => {
     return new Promise((resolve, reject) => {
         try {
             const doc = new PDFDocument({
@@ -385,6 +390,13 @@ const generateQuotationPDF = async (cotizacion) => {
             doc.font('Helvetica').fontSize(7).fillColor('#94A3B8');
             doc.text('Desarrollado por Erik Moreno | erikmoreno790@gmail.com | WhatsApp: 302 751 5585', doc.page.margins.left, footerY + 22, { width: pageWidth, align: 'center' });
 
+            // ============================================================
+            // HOJA DE IMÁGENES
+            // ============================================================
+            if (imagenes.length > 0) {
+                dibujarHojaImagenes(doc, cotizacion, imagenes, pageWidth);
+            }
+
             doc.end();
 
         } catch (error) {
@@ -393,4 +405,37 @@ const generateQuotationPDF = async (cotizacion) => {
     });
 };
 
-module.exports = { generateQuotationPDF };
+const dibujarHojaImagenes = (doc, cotizacion, imagenes, pageWidth) => {
+    doc.addPage();
+    const left = doc.page.margins.left;
+    const top = doc.page.margins.top;
+    const headerHeight = 50;
+
+    doc.save();
+    doc.roundedRect(left, top, pageWidth, headerHeight, 6).fill(COLORS.primaryDark);
+    doc.rect(left + pageWidth - 4, top, 4, headerHeight).fill(COLORS.primary);
+    doc.restore();
+
+    doc.font('Helvetica-Bold').fontSize(14).fillColor(COLORS.white);
+    doc.text(`Imágenes de la Cotización #${cotizacion.id_cotizacion}`, left + 14, top + 12, { width: pageWidth - 28 });
+    doc.font('Helvetica').fontSize(8).fillColor('#CBD5E0');
+    doc.text(`${cotizacion.placa || ''}  ·  ${cotizacion.nombre_cliente || ''}`, left + 14, top + 31, { width: pageWidth - 28 });
+
+    const gridTop = top + headerHeight + 15;
+    dibujarCuadriculaImagenes(doc, imagenes, {
+        x: left,
+        y: gridTop,
+        width: pageWidth,
+        height: doc.page.height - doc.page.margins.bottom - gridTop,
+    }, {
+        gap: 12,
+        padding: 6,
+        bordeAncho: 1,
+        fondoCelda: COLORS.lightGray,
+        borde: COLORS.border,
+        fuenteTexto: 'Helvetica',
+        textoMuted: COLORS.textMuted,
+    });
+};
+
+module.exports = { generateQuotationPDF, PLANTILLAS_PDF };

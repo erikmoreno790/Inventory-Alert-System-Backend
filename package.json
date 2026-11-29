@@ -25,6 +25,7 @@
     "multer": "^2.0.2",
     "pdfkit": "^0.17.2",
     "pg": "^8.16.3",
+    "svg-to-pdfkit": "^0.1.8",
     "winston": "^3.18.3"
   },
   "devDependencies": {

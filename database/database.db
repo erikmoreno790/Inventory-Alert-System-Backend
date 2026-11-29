@@ -337,4 +337,24 @@ CREATE INDEX IF NOT EXISTS idx_recordatorios_vehiculo
 CREATE INDEX IF NOT EXISTS idx_recordatorios_estado_fecha
     ON public.recordatorios(estado, fecha_programada);
 
+CREATE TABLE IF NOT EXISTS public.configuracion
+(
+    clave character varying(100) NOT NULL,
+    valor text NOT NULL,
+    actualizado_en timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actualizado_por integer,
+    CONSTRAINT configuracion_pkey PRIMARY KEY (clave),
+    CONSTRAINT configuracion_actualizado_por_fkey FOREIGN KEY (actualizado_por)
+        REFERENCES public.usuarios (id_usuario) MATCH SIMPLE
+        ON UPDATE NO ACTION
+        ON DELETE SET NULL
+);
+
+COMMENT ON TABLE public.configuracion
+    IS 'Ajustes generales clave/valor (p. ej. tema: clasico | navidad)';
+
+INSERT INTO public.configuracion (clave, valor)
+VALUES ('tema', 'navidad')
+ON CONFLICT (clave) DO NOTHING;
+
 END;

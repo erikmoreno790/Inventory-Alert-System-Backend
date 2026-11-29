@@ -7,7 +7,9 @@ const logger = require('../config/logger');
 const ImageStorage = require('../services/imageStorageService');
 const fs = require('fs');
 const path = require('path');
-const { generateQuotationPDF } = require('./pdfGenerator');
+const { generateQuotationPDF, PLANTILLAS_PDF } = require('./pdfGenerator');
+const { obtenerImagenesParaPdf } = require('./pdfComun');
+const { obtenerPlantillaPdf } = require('./configuracionController');
 
 // Borra un archivo local antiguo (imágenes guardadas antes de usar Cloudinary)
 const borrarArchivoLocal = (imagenUrl) => {
@@ -644,13 +646,21 @@ const cotizacionController = {
 
                         logger.logInfo(`Generando PDF para cotización ${id}`, { nombre_cliente: cotizacion.nombre_cliente });
 
-                        const pdfBuffer = await generateQuotationPDF(cotizacion);
+                        // ?plantilla=clasica|navidad permite previsualizar sin cambiar la configuración general
+                        const plantilla = PLANTILLAS_PDF.includes(req.query.plantilla)
+                                ? req.query.plantilla
+                                : await obtenerPlantillaPdf();
+                        const { imagenes, omitidas } = await obtenerImagenesParaPdf(cotizacion.imagenes || []);
+
+                        const pdfBuffer = await generateQuotationPDF(cotizacion, { plantilla, imagenes });
 
                         if (!pdfBuffer || pdfBuffer.length === 0) {
                                 throw new Error('El PDF generado está vacío');
                         }
 
-                        logger.logInfo(`PDF generado exitosamente para cotización ${id}`, { size: pdfBuffer.length });
+                        logger.logInfo(`PDF generado exitosamente para cotización ${id}`, {
+                                size: pdfBuffer.length, plantilla, imagenes: imagenes.length, imagenes_omitidas: omitidas,
+                        });
 
                         res.set({
                                 'Content-Type': 'application/pdf',
